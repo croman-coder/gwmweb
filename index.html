@@ -416,5 +416,12 @@
     </dialog>
     <dialog class="gwm-dialog gwm-dialog--wide" id="comparacion-dialogo" aria-labelledby="comparacion-titulo"><button class="dialog-close" type="button" data-cerrar-comparacion aria-label="Cerrar comparación">×</button><p class="eyebrow">ELEGÍ CON MÁS INFORMACIÓN</p><h2 id="comparacion-titulo">Compará tus favoritos.</h2><div data-comparacion></div></dialog>
     <script type="module" src="/src/js/main.js"></script>
+    <!-- Chat de marcas (robot de Santa Rosa, chat.santarosa.lat). Solo dibuja el robot si el panel del chat lo enciende (en prueba,
+         únicamente con ?chat=1): pegarlo no lo abre al público. El build arma todas las páginas desde este archivo, así que está en todas.
+         data-base="124": los botones fijos de abajo a la derecha (.cmp__bottom-right-btn, diseno.css) están a 20 px del borde y apilan
+         WhatsApp (48 px) + 12 px + «Top» (44 px, al bajar): llegan a 124 px. El robot se para 12 px arriba de eso. En el celular esos
+         botones no se muestran y la barra «Cotizá / Test drive» mide 72 px: el robot queda encima.
+         data-aviso: el aviso de cookies ocupa todo el ancho de abajo hasta que se elige; mientras se ve, el robot sube por encima. -->
+    <script src="https://chat.santarosa.lat/widget.js" data-marca="gwm" data-base="124" data-aviso="#cookies-banner" defer></script>
   </body>
 </html>

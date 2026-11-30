@@ -486,7 +486,8 @@ que sí hay.
 
 El sitio actual incorpora un menú propio de cookies con configuración por
 categoría y páginas de cookies y privacidad. No utiliza Usercentrics ni muestra
-sellos de ese proveedor. No se incorporó el asistente de chat. Propios de Paraguay, y por eso fuera de la arquitectura de
+sellos de ese proveedor. No se incorporó el asistente de chat de México: el robot es el chat de marcas de
+Santa Rosa (ver [Chat de marcas](#chat-de-marcas)). Propios de Paraguay, y por eso fuera de la arquitectura de
 México: los puntos de venta con filtro por ciudad, el agendamiento de service, las
 fichas de modelo y el visor 3D.
 
@@ -532,6 +533,31 @@ de Bitrix y devuelve `bitrix: "ok"`, sin exponer credenciales. `tests/leads.test
 prueba reparto, asesores inactivos, reservas, simultaneidad, duplicados y errores
 contra un CRM simulado, sin crear prospectos reales. En desarrollo se puede usar
 `GWM_DEV_API_PORT` para elegir un receptor local de prueba.
+
+### Chat de marcas
+
+El robot de Santa Rosa (`https://chat.santarosa.lat/widget.js`, `data-marca="gwm"`) está al
+final de `index.html`, así que el build lo pone en todas las páginas. Solo se dibuja si el panel
+del chat lo enciende (en prueba, únicamente con `?chat=1`). `data-base="124"` lo sube por encima
+de WhatsApp y «Top» (el comentario del HTML explica la medida) y `data-aviso="#cookies-banner"`
+lo hace subir mientras se ve el aviso de cookies. La CSP (`scripts/csp.js`) le abre
+`chat.santarosa.lat` (script y API) y `challenges.cloudflare.com` (Turnstile: script e iframe).
+
+⚠️ **Antes de encenderlo para GWM:** el `widget.js` de hoy (30/11/2026) pone sus estilos con un
+`<style>` dentro de su Shadow DOM, y la CSP de este sitio no permite estilos en línea
+(`style-src 'self'`, a propósito): el navegador los bloquea y el robot sale sin estilos al pie de
+la página. Probado en Chromium con la CSP de producción. Se arregla en el widget, cargando la
+misma hoja con `adoptedStyleSheets` (la CSP no la bloquea; probado igual, sin ninguna violación);
+abrir `style-src` aquí sería aceptar un riesgo y eso lo decide Croman.
+
+El chat da de alta sus prospectos en `https://www.gwm.com.py/api/lead` (con `www`: el dominio
+sin `www` responde 301 y un POST no sobrevive a la redirección), de servidor a servidor, con
+`{ nombre, telefono, sucursal, modelo, origen: "chat", comentario }`. Para esos pedidos el tipo
+es «Consulta», el modelo se busca por nombre en el catálogo (si no está, va como lo mandó el
+chat), el texto de `comentario` va al prospecto con «Enviado desde: chat», y solo a ellos se les
+devuelve `leadId`. La `sucursal` elige el equipo: `cde` o `cde-…` van a Ciudad del Este; todo lo
+demás (`espana`, `los-arboles`, `shopping-san-lorenzo`, `otras` o un valor desconocido) va a
+Asunción. El formulario sigue eligiendo el equipo por la ciudad y no puede mandar `sucursal`.
 
 ### Fuentes de ORA 5
 

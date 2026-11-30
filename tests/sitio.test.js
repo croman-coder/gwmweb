@@ -147,6 +147,11 @@ test("la CSP no deja ejecutar scripts ajenos, cubre cada script inline con su ha
     assert.equal(dir(nombre), `${nombre} ${valor}`);
   assert.doesNotMatch(dir("style-src"), /'unsafe-inline'/); // el inline queda solo para atributos style="…"
   assert.equal(dir("style-src-attr"), "style-src-attr 'unsafe-inline'");
+  // Chat de marcas: su script y su API, y Cloudflare Turnstile (script e iframe). Ningún otro iframe.
+  for (const origen of ["https://chat.santarosa.lat", "https://challenges.cloudflare.com"])
+    assert.ok(dir("script-src").split(" ").includes(origen), `script-src sin ${origen}`);
+  assert.ok(dir("connect-src").split(" ").includes("https://chat.santarosa.lat"));
+  assert.equal(dir("frame-src"), "frame-src https://challenges.cloudflare.com");
   // Cada script inline de cada página está autorizado por hash: si cambia, el build regenera la política.
   const hashes = hashesDeScriptsInline("dist");
   assert.ok(hashes.length >= 1);
@@ -299,6 +304,18 @@ test("todas las páginas incluyen el menú y el acceso para revisar cookies, ind
     assert.match(html, /data-cookies-necesarias/);
     assert.match(html, /data-cookies-aceptar/);
     assert.match(html, /data-cookies-preferencias/);
+  }
+});
+
+test("el chat de marcas está una vez en cada página, con la marca, la altura y el aviso de cookies que esquiva", () => {
+  for (const ruta of ["/", ...Object.keys(PAGINAS), ...MODELOS.map((m) => `/modelos/${m.slug}`), "/404"]) {
+    const html = readFileSync(archivo(ruta), "utf8");
+    const scripts = html.match(/<script src="https:\/\/chat\.santarosa\.lat\/widget\.js"[^>]*><\/script>/g) || [];
+    assert.equal(scripts.length, 1, ruta);
+    assert.match(scripts[0], /data-marca="gwm"/);
+    assert.match(scripts[0], /data-base="\d{1,3}"/);
+    assert.match(scripts[0], /data-aviso="#cookies-banner"/);
+    assert.match(html, /<section class="cookies-banner" id="cookies-banner"/, ruta);
   }
 });
 

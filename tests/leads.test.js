@@ -1,7 +1,7 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createLead, nextAdvisor, validate, handle, resetState, normalizePhone } from '../api/lead.js';
+import { createLead, nextAdvisor, validate, handle, resetState, normalizePhone, parseSucursal } from '../api/lead.js';
 
 const ASUNCION = [43,79,113,117,119,123,125,127,44489,44493];
 const CDE = [121,42415,42413];
@@ -150,4 +150,107 @@ test('la salud comprueba Bitrix con una lectura y nunca expone el webhook', asyn
 
 test('normaliza teléfonos de Paraguay sin duplicar el cero nacional', () => {
   for (const numero of ['0981 123 456','981123456','+595 0981 123 456','00595 981 123 456']) assert.equal(normalizePhone(numero),'+595981123456');
+});
+
+/* ---- chat de marcas (chat.santarosa.lat) ---- */
+
+// Exactamente lo que manda el chat (src/lib/prospectos.ts de CHAT MARCAS): de servidor a servidor, sin Origin, tipo, slug ni ciudad.
+const delChat = (overrides = {}) => ({ nombre: 'Cliente del Chat', telefono: '0981 555 444', sucursal: 'los-arboles', modelo: 'Haval H6 GT PHEV', origen: 'chat', comentario: 'Preguntó por el H6 GT y la financiación', ...overrides });
+const pedidoDelChat = (body) => new Request('https://www.gwm.com.py/api/lead', { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.7', 'x-forwarded-host': 'www.gwm.com.py' }, body: JSON.stringify(body) });
+
+test('un prospecto del chat entra a Bitrix y solo él recibe el leadId (número)', async () => {
+  const bx = bitrixFalso();
+  const res = await handle(pedidoDelChat(delChat()), env, bx);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, leadId: 1000 });
+  const lead = bx.leads[0];
+  assert.ok(ASUNCION.includes(lead.ASSIGNED_BY_ID));
+  assert.equal(lead.SOURCE_ID, 'WEB_SR_GWM'); // misma cola de reparto que el formulario
+  assert.equal(lead.UF_CRM_1775591500778, 297);
+  assert.equal(lead.ADDRESS_CITY, 'Asunción');
+  assert.equal(lead.TITLE, 'Cliente del Chat - H6 GT PHEV - Consulta - GWM Web Santa Rosa');
+  assert.match(lead.SOURCE_DESCRIPTION, /^www\.gwm\.com\.py · Consulta · chat$/);
+  assert.match(lead.COMMENTS, /Solicitud: Consulta\nSucursal elegida: Asunción \(en el chat: los-arboles\)\nModelo: H6 GT PHEV\nCiudad de atención: Asunción\nEnviado desde: chat\nMensaje: Preguntó por el H6 GT y la financiación\n/);
+  assert.match(lead.ORIGIN_ID, /^[a-f0-9-]{36}$/); // identificador de envío propio, aunque el chat no lo mande
+  assert.equal(lead.PHONE[0].VALUE, '+595981555444');
+  // El formulario del sitio, en cambio, nunca recibe el número del prospecto.
+  const form = await handle(peticion(good()), env, bx);
+  assert.deepEqual(await form.json(), { ok: true });
+});
+
+test('«origen: chat» se reconoce sin importar mayúsculas ni espacios; otro origen es el formulario', () => {
+  for (const origen of ['chat', 'CHAT', ' Chat ']) assert.equal(validate(delChat({ origen })).canal, 'chat');
+  for (const origen of ['facebook', 'chatbot', '']) assert.equal(validate(good({ origen })).canal, null);
+  // Un pedido que no es del chat sigue necesitando todo lo del formulario.
+  assert.throws(() => validate(delChat({ origen: 'web' })), /Datos inválidos: tipo, modelo, ciudad, identificador/);
+});
+
+test('la sucursal del chat elige el equipo: Ciudad del Este el suyo y todo lo demás (también lo desconocido) el de Asunción', async () => {
+  for (const [sucursal, pool, ciudad] of [
+    ['cde', CDE, 'Ciudad del Este'], ['CDE', CDE, 'Ciudad del Este'], ['cde-centro', CDE, 'Ciudad del Este'],
+    ['espana', ASUNCION, 'Asunción'], ['los-arboles', ASUNCION, 'Asunción'], ['asuncion', ASUNCION, 'Asunción'],
+    ['shopping-san-lorenzo', ASUNCION, 'San Lorenzo'], ['san-lorenzo', ASUNCION, 'San Lorenzo'],
+    ['otras', ASUNCION, undefined], ['', ASUNCION, undefined], ['no-existe', ASUNCION, 'Asunción'],
+  ]) {
+    resetState();
+    const bx = bitrixFalso();
+    await createLead(delChat({ sucursal }), env, bx);
+    assert.ok(pool.includes(bx.leads[0].ASSIGNED_BY_ID), sucursal);
+    assert.equal(bx.leads[0].ADDRESS_CITY, ciudad, sucursal);
+  }
+  assert.equal(parseSucursal('cde-'), 'asuncion'); // solo «cde-…» con forma de clave
+  assert.equal(parseSucursal('xcde-lago'), 'asuncion');
+  const otras = bitrixFalso();
+  await createLead(delChat({ sucursal: 'otras' }), env, otras);
+  assert.match(otras.leads[0].COMMENTS, /Sucursal elegida: Otras zonas\n/);
+  assert.doesNotMatch(otras.leads[0].COMMENTS, /Ciudad de atención/);
+});
+
+test('el formulario no puede elegir equipo con `sucursal`: manda su ciudad aunque diga «chat» en otro campo', async () => {
+  const bx = bitrixFalso();
+  await createLead(good({ ciudad: 'Asunción', sucursal: 'cde', canal: 'chat' }), env, bx);
+  assert.ok(ASUNCION.includes(bx.leads[0].ASSIGNED_BY_ID));
+  assert.doesNotMatch(bx.leads[0].COMMENTS, /Enviado desde: chat/);
+});
+
+test('el chat completa lo que no manda: modelo por su nombre (o tal cual), tipo «Consulta» y el texto de `comentario`', () => {
+  assert.equal(validate(delChat({ modelo: 'tank 500 hev' })).modelo, 'Tank 500 HEV 4x4');
+  assert.equal(validate(delChat({ modelo: 'GWM Poer P500' })).modelo, 'Poer P500');
+  assert.equal(validate(delChat({ modelo: 'new-h6-hev' })).modelo, 'New H6 HEV');
+  assert.equal(validate(delChat({ modelo: 'Tank 300' })).modelo, 'Tank 300'); // no es un modelo de la web: va como lo escribió el chat
+  assert.equal(validate(delChat({ modelo: '' })).modelo, '');
+  assert.equal(validate(delChat()).tipo, 'Consulta');
+  assert.equal(validate(delChat({ tipo: 'testdrive' })).tipo, 'Prueba de manejo');
+  assert.equal(validate(delChat()).mensaje, 'Preguntó por el H6 GT y la financiación');
+  assert.equal(validate(delChat({ comentarios: 'del formulario' })).mensaje, 'del formulario'); // el campo propio del sitio manda
+  assert.equal(validate(delChat({ comentario: '' })).mensaje, null);
+});
+
+test('un prospecto del chat sin modelo ni sucursal igual se crea, con un título sin huecos', async () => {
+  const bx = bitrixFalso();
+  const res = await handle(pedidoDelChat(delChat({ modelo: '', sucursal: '' })), env, bx);
+  assert.equal(res.status, 200);
+  assert.equal(bx.leads[0].TITLE, 'Cliente del Chat - Consulta - GWM Web Santa Rosa');
+  assert.equal(bx.leads[0].ADDRESS_CITY, undefined);
+});
+
+test('el chat no se salta la validación de nombre, teléfono ni honeypot', async () => {
+  for (const invalido of [{ nombre: 'A' }, { telefono: '123' }, { email: 'no-es-correo' }]) {
+    const bx = bitrixFalso();
+    const res = await handle(pedidoDelChat(delChat(invalido)), env, bx);
+    assert.equal(res.status, 422);
+    assert.equal(bx.llamadas.length, 0);
+  }
+  const bx = bitrixFalso();
+  const res = await handle(pedidoDelChat(delChat({ website: 'robot.test' })), env, bx);
+  assert.deepEqual(await res.json(), { ok: true });
+  assert.equal(bx.leads.length, 0);
+});
+
+test('un reenvío del chat con el mismo identificador devuelve el mismo leadId sin duplicar', async () => {
+  const bx = bitrixFalso(), cuerpo = delChat({ requestId: randomUUID() });
+  const primero = await (await handle(pedidoDelChat(cuerpo), env, bx)).json();
+  const segundo = await (await handle(pedidoDelChat(cuerpo), env, bx)).json();
+  assert.deepEqual(segundo, primero);
+  assert.equal(bx.leads.length, 1);
 });

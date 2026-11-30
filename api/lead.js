@@ -1,6 +1,10 @@
 /** Reutiliza el esquema de reparto de las webs Santa Rosa y SOUEAST.
  * Pools GWM: Obsidian, Infraestructura y Conexiones, reparto por marca/sucursal (06/10/2026).
- * El webhook vive solo en BITRIX_WEBHOOK_URL del servidor. */
+ * El webhook vive solo en BITRIX_WEBHOOK_URL del servidor.
+ *
+ * Además del formulario del sitio, recibe los prospectos del chat de marcas (chat.santarosa.lat), que los manda de servidor a
+ * servidor: { nombre, telefono, sucursal, modelo, origen: "chat", comentario }. Ver `validate`. */
+import { randomUUID } from 'node:crypto';
 import { MODELOS } from '../src/js/modelos.js';
 const SITE = "GWM";
 const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
@@ -19,12 +23,32 @@ const idList = (v) => String(v || "").split(",").map((s) => s.trim()).filter((s)
 const SUCURSALES = { asuncion: "Asunción", cde: "Ciudad del Este", otras: "Otras zonas" };
 const CDE_ALIAS = new Set(["cde", "ciudad del este", "ciudad-del-este", "ciudad_del_este"]);
 const OTRAS_ALIAS = new Set(["otras", "otras zonas", "otras-zonas", "otras_zonas"]);
-function parseSucursal(v) {
+export function parseSucursal(v) {
   const s = String(v == null ? "" : v).trim().toLowerCase();
   if (!s) return null;
-  if (CDE_ALIAS.has(s)) return "cde";
+  // El chat de marcas puede nombrar un local de la zona con sufijo («cde-centro»): todo «cde-…» con forma de clave es Ciudad del Este.
+  if (CDE_ALIAS.has(s) || /^cde-[a-z0-9-]{1,50}$/.test(s)) return "cde";
   if (OTRAS_ALIAS.has(s)) return "otras";
   return "asuncion"; // también lo que mandaba el sitio antes del 06/10/2026 ("asuncion" con el rótulo "Asunción y resto del país")
+}
+
+/**
+ * Ciudad de atención de un prospecto del chat. El formulario la elige de una lista; el chat manda la sucursal (la clave de un local
+ * de su lista, o «otras»), así que sale de ahí: Ciudad del Este y San Lorenzo por su nombre, «otras» (o sin dato) sin ciudad, y
+ * cualquier otro local en Asunción, que es donde están los demás puntos de venta de concesionarios.js y el equipo al que va.
+ */
+function ciudadDeSucursal(clave, sucursal) {
+  if (sucursal === "cde") return "Ciudad del Este";
+  if (!sucursal || sucursal === "otras") return "";
+  return /(^|[-_\s])san[-_\s]lorenzo($|[-_\s])/.test(clave) ? "San Lorenzo" : "Asunción";
+}
+
+/** El modelo que nombra el chat («Haval H6 GT PHEV», «tank 500 hev») con su nombre de catálogo; si no es uno de la web, tal cual. */
+const claveModelo = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/\b(gwm|haval|4x4)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+function modeloDelChat(texto) {
+  const clave = claveModelo(texto);
+  return (clave && MODELOS.find((m) => m.slug === texto || claveModelo(m.nombre) === clave)?.nombre) || texto;
 }
 
 function cfg(env) {
@@ -182,26 +206,35 @@ export function validate(body) {
   const b = body && typeof body === "object" ? body : {};
   const str = (v, max) => (v == null ? "" : String(v)).replace(CONTROL, "").trim().slice(0, max);
   const tipo = str(b.tipo, 40);
+  // El chat de marcas (chat.santarosa.lat) manda `origen: "chat"` (en cualquier combinación de mayúsculas), la sucursal en vez de la
+  // ciudad, el modelo por su nombre y el texto en `comentario`, sin tipo ni identificador de envío: esos datos se completan acá.
+  const chat = str(b.origen, 20).toLowerCase() === "chat";
+  // El formulario elige la ciudad, y con ella el equipo: un `sucursal` que mande se ignora. Del chat vale su sucursal.
+  const claveSucursal = chat ? str(b.sucursal, 60).toLowerCase() : "";
+  const sucursal = parseSucursal(chat ? claveSucursal : str(b.ciudad, 80)); // "cde" | "asuncion" | "otras" | null (el formulario viejo no lo manda)
   const lead = {
     nombre: str(b.nombre, 120), telefono: str(b.telefono, 40), email: str(b.email, 120) || null,
-    // El chat de marcas (chat.santarosa.lat) manda `origen: "chat"` y el texto en `comentario`; el formulario del sitio, `mensaje`.
-    pais: str(b.pais, 80) || null, mensaje: str(b.comentarios, 1500) || null, pagina: str(b.pagina, 300) || null,
-    canal: str(b.origen, 20).toLowerCase() === "chat" ? "chat" : null,
-    tipo: TIPOS[tipo],
-    modelo: MODELOS.find(m => m.slug === b.slug)?.nombre || "",
-    ciudad: str(b.ciudad, 80),
+    // El texto del formulario viene en `comentarios`; el del chat, en `comentario` (vale solo si no vino el del formulario).
+    pais: str(b.pais, 80) || null, mensaje: str(b.comentarios, 1500) || str(b.comentario, 1500) || null, pagina: str(b.pagina, 300) || null,
+    canal: chat ? "chat" : null,
+    // Quien deja sus datos en el chat hizo una consulta: no pidió una cotización ni un test drive, salvo que el pedido diga cuál.
+    tipo: TIPOS[tipo] || (chat ? "Consulta" : undefined),
+    modelo: MODELOS.find(m => m.slug === b.slug)?.nombre || (chat ? modeloDelChat(str(b.modelo, 80)) : ""),
+    ciudad: chat ? ciudadDeSucursal(claveSucursal, sucursal) : str(b.ciudad, 80),
     version: str(b.version, 100),
     fecha: tipo === "testdrive" ? str(b.fecha, 10) : "",
-    requestId: str(b.requestId, 50),
-    sucursal: parseSucursal(str(b.ciudad, 80)), // "cde" | "asuncion" | "otras" | null (el formulario viejo no lo manda)
+    // El chat no manda identificador de envío (evita los reenvíos por su cuenta durante 10 min): se le da uno nuevo a cada pedido.
+    requestId: str(b.requestId, 50) || (chat ? randomUUID() : ""),
+    sucursal,
+    claveSucursal, // la sucursal tal como la nombró el chat, para el comentario del prospecto
     idioma: str(b.idioma, 10).toLowerCase().slice(0, 2) || "es",
     website: str(b.website, 200), // honeypot: un humano no lo ve ni lo llena
   };
   for (const k of UTM_KEYS) { const v = str(b.campana?.[k], 160); if (v) lead[k] = v; }
   const errors = [];
-  if (!TIPOS[tipo]) errors.push("tipo");
-  if (!lead.modelo) errors.push("modelo");
-  if (!["Asunción", "San Lorenzo", "Ciudad del Este"].includes(lead.ciudad)) errors.push("ciudad");
+  if (!lead.tipo) errors.push("tipo");
+  if (!lead.modelo && !chat) errors.push("modelo"); // el chat puede no saber el modelo: el asesor lo averigua
+  if (!chat && !["Asunción", "San Lorenzo", "Ciudad del Este"].includes(lead.ciudad)) errors.push("ciudad");
   if (!/^[a-f0-9-]{36}$/i.test(lead.requestId)) errors.push("identificador");
   if (lead.nombre.length < 2) errors.push("nombre");
   if (lead.telefono.replace(/\D/g, "").length < 6) errors.push("telefono");
@@ -237,7 +270,10 @@ export async function createLead(body, env, ctx = {}) {
   const notes = [];
   if (staging) notes.push(`PRUEBA desde el sitio de muestra (${host}). No es un cliente real.`);
   notes.push(`Solicitud: ${lead.tipo}`);
-  if (lead.sucursal) notes.push(`Sucursal elegida: ${SUCURSALES[lead.sucursal]}`);
+  if (lead.sucursal) {
+    const local = lead.claveSucursal && lead.claveSucursal !== lead.sucursal ? ` (en el chat: ${lead.claveSucursal})` : "";
+    notes.push(`Sucursal elegida: ${SUCURSALES[lead.sucursal]}${local}`);
+  }
   if (lead.modelo) notes.push(`Modelo: ${lead.modelo}`);
   if (lead.version) notes.push(`Versión: ${lead.version}`);
   if (lead.ciudad) notes.push(`Ciudad de atención: ${lead.ciudad}`);
@@ -251,16 +287,18 @@ export async function createLead(body, env, ctx = {}) {
   notes.push(`Origen: ${host} · ${when}`);
 
   const fields = {
-    TITLE: `${staging ? "[PRUEBA] " : ""}${lead.nombre} - ${lead.modelo} - ${lead.tipo} - ${SITE} Web Santa Rosa`,
+    TITLE: `${staging ? "[PRUEBA] " : ""}${lead.nombre}${lead.modelo ? ` - ${lead.modelo}` : ""} - ${lead.tipo} - ${SITE} Web Santa Rosa`,
     NAME: first, LAST_NAME: last,
-    STATUS_ID: "NEW", SOURCE_ID: c.sourceId, SOURCE_DESCRIPTION: `${host} · ${lead.tipo}${cde ? " · " + SUCURSALES.cde : ""}`,
+    // Mismo origen que el formulario: los prospectos del chat entran en la misma cola de reparto.
+    STATUS_ID: "NEW", SOURCE_ID: c.sourceId,
+    SOURCE_DESCRIPTION: `${host} · ${lead.tipo}${cde ? " · " + SUCURSALES.cde : ""}${lead.canal === "chat" ? " · chat" : ""}`,
     OPENED: "Y",
     ORIGINATOR_ID: "GWM_WEB", ORIGIN_ID: lead.requestId,
     PHONE: [{ VALUE: normalizePhone(lead.telefono), VALUE_TYPE: "MOBILE" }],
     COMMENTS: notes.join("\n"),
     [c.brandField]: c.brandValue,
   };
-  fields.ADDRESS_CITY = lead.ciudad; // campo "Ciudad" del Prospecto: el equipo de CDE lo filtra en Bitrix
+  if (lead.ciudad) fields.ADDRESS_CITY = lead.ciudad; // campo "Ciudad" del Prospecto: el equipo de CDE lo filtra en Bitrix
   if (lead.email) fields.EMAIL = [{ VALUE: lead.email, VALUE_TYPE: "WORK" }];
   for (const k of utms) fields[k.toUpperCase()] = lead[k];
 
@@ -273,7 +311,7 @@ export async function createLead(body, env, ctx = {}) {
     const anteriores = await b24(c, ctx, 'crm.lead.list', {
       filter: { ORIGINATOR_ID: 'GWM_WEB', ORIGIN_ID: lead.requestId }, select: ['ID'], start: 0,
     });
-    if (anteriores.length) return { ok: true, leadId: Number(anteriores[0].ID), duplicado: true };
+    if (anteriores.length) return { ok: true, leadId: Number(anteriores[0].ID), duplicado: true, canal: lead.canal };
     let advisor;
     try { advisor = await nextAdvisor(env, ctx, lead.sucursal); } catch (e) {
       // Perder un lead es peor que repartirlo sin la cola justa: se crea igual.
@@ -326,10 +364,11 @@ export async function handle(request, env, ctx = {}) {
   const host = hostOf(request.headers.get("x-forwarded-host") || request.headers.get("host") || url.host);
   try {
     const result = await createLead(body, env, { ...ctx, host });
-    if (result.leadId) log.log(`lead ${result.leadId} → asesor ${result.asesorId} host=${host}${result.sucursal ? ` sucursal=${result.sucursal}` : ""}${result.staging ? " (prueba)" : ""}`);
-    // El id solo se devuelve al chat de marcas (chat.santarosa.lat), que lo usa para enlazar el prospecto en su panel: el formulario
-    // público sigue sin saber a quién se le asignó ni con qué número quedó.
-    return json(200, result.leadId && result.canal === "chat" ? { ok: true, leadId: result.leadId } : { ok: true });
+    if (result.leadId) log.log(`lead ${result.leadId} → asesor ${result.asesorId} host=${host}${result.sucursal ? ` sucursal=${result.sucursal}` : ""}${result.canal ? ` canal=${result.canal}` : ""}${result.staging ? " (prueba)" : ""}`);
+    // El id (el número que devolvió crm.lead.add) solo se devuelve al chat de marcas (chat.santarosa.lat), que lo usa para enlazar el
+    // prospecto en su panel: el formulario público sigue sin saber a quién se le asignó ni con qué número quedó.
+    const leadId = Number(result.leadId);
+    return json(200, result.canal === "chat" && Number.isInteger(leadId) && leadId > 0 ? { ok: true, leadId } : { ok: true });
   } catch (e) {
     log.error("lead error:", e.message);
     return json(e.status || 500, { ok: false, detail: e.status === 422 ? e.message : "No se pudo registrar la consulta" });
