@@ -670,7 +670,8 @@ export const FICHAS = {
     versiones: [
       {
         nombre: 'Luxury',
-        precio: 50990,
+        precio: 49990,
+        precioAnterior: 50990,
         descripcion: 'Prepárate para conocer el equilibrio perfecto entre Potencia y elegancia con la Tank 400 4X4 Híbrida Enchufable, con lo mejor de dos mundos para una mejor experiencia',
       },
     ],

@@ -152,7 +152,8 @@ const TODOS = [
     categoria: 'tank',
     nombre: 'Tank 400 PHEV 4x4',
     slug: 'tank-400-phev-4x4',
-    precio: 50990,
+    precio: 49990,
+    precioAnterior: 50990, // Rebaja (2026-12-02): se muestra tachado. Borrar la línea al terminar la promoción.
     imagen: '/img/modelos/tank-400-phev.webp',
     bajada: 'El equilibrio perfecto entre poder y elegancia.',
   },
@@ -267,7 +268,7 @@ export const SLIDES = [
   // Spots de 5 s entregados por la agencia el 2026-11-19 (Drive "VIDEOS"): uno 16:9 y uno 9:16 por modelo.
   // El de H6 sirve para HEV y PHEV (mismo diseño). Están en public/video/<slug>-16x9.mp4 y -9x16.mp4.
   { modelo: 'Haval H7 PHEV', slug: 'h7-phev', precio: 34990, imagen: '/img/poster/h7-original-1080.webp', imagenMobile: '/img/fichas/h7-phev/portada-m.webp', ...spot('h7-phev') },
-  { modelo: 'Tank 400 PHEV 4x4', slug: 'tank-400-phev-4x4', precio: 50990, imagen: '/img/hero/tank-400.webp', tituloIncrustado: true, ...spot('tank-400-phev-4x4') },
+  { modelo: 'Tank 400 PHEV 4x4', slug: 'tank-400-phev-4x4', precio: 49990, imagen: '/img/hero/tank-400.webp', tituloIncrustado: true, ...spot('tank-400-phev-4x4') },
   { modelo: 'Tank 700 PHEV 4x4', slug: 'tank-700-phev-4x4', precio: 75990, imagen: '/img/fichas/tank-700-phev-4x4/portada.webp', ...spot('tank-700-phev-4x4') },
   { modelo: 'Haval New H6 PHEV', slug: 'new-h6-phev', precio: 30990, imagen: '/img/poster/h6-phev.webp', ...spot('new-h6') },
   { modelo: 'Haval New H6 HEV', slug: 'new-h6-hev', precio: 24990, imagen: '/img/hero/new-h6-hev.webp', tituloIncrustado: true, ...spot('new-h6') },
