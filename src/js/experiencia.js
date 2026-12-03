@@ -245,7 +245,8 @@ export function initSimuladores(raiz = document) {
       const lista = c.potencias.filter((p) => c.corriente === 'AC' || p <= 100 || p <= v.dc); // 120 kW solo para quien lo admite (Ora 5), como en GWM Brasil.
       const previa = Number(carga.elements.potencia?.value);
       const elegida = lista.includes(previa) ? previa : lista[Math.min(1, lista.length - 1)];
-      potencias.innerHTML = lista.map((p) => `<label class="exp-chip"><input type="radio" name="potencia" value="${p}"${p === elegida ? ' checked' : ''} /><span>${String(p).replace('.', ',')} kW</span></label>`).join('');
+      const max = c.corriente === 'DC' ? v.dc : v.ac;
+      potencias.innerHTML = lista.map((p) => `<label class="exp-chip${p > max ? ' exp-chip--excede' : ''}"${p > max ? ` title="Supera los ${String(max).replace('.', ',')} kW que admite el vehículo"` : ''}><input type="radio" name="potencia" value="${p}"${p === elegida ? ' checked' : ''} /><span>${String(p).replace('.', ',')} kW</span></label>`).join('');
     };
     const calcular = () => {
       const v = vehiculo(), c = cargador();
@@ -255,8 +256,9 @@ export function initSimuladores(raiz = document) {
       carga.querySelector('[data-hasta-valor]').textContent = `${hasta}%`;
       const r = tiempoCarga(v, c, Number(carga.elements.potencia.value), desde, hasta);
       carga.querySelector('[data-resultado]').textContent = formatoHoras(r.horas);
+      carga.querySelector('[data-detalle]').classList.toggle('exp-sim__detalle--excede', r.limitada);
       carga.querySelector('[data-detalle]').textContent = r.limitada
-        ? `El ${v.nombre} admite hasta ${String(r.maxAuto).replace('.', ',')} kW en carga ${c.corriente}: el cálculo usa esa potencia.`
+        ? `Este cargador supera la capacidad del ${v.nombre}: admite hasta ${String(r.maxAuto).replace('.', ',')} kW en carga ${c.corriente}, así que el cálculo usa esa potencia.`
         : `Batería de ${String(v.bateria).replace('.', ',')} kWh, del ${desde}% al ${hasta}%.`;
     };
     carga.addEventListener('change', (e) => {
